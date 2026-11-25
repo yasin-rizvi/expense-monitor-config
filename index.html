@@ -297,9 +297,10 @@
       <h1>Control Room</h1>
       <p>
         Yahan se shipped app chalti hai &mdash; bina nayi APK ke. Switch dabao,
-        <b>GitHub par bhejo</b>, aur badlav agli baar app khulne par
-        <b>turant</b> lag jaata hai. Jo app pehle se khuli padi hai, us par
-        10 minute ke andar.
+        <b>GitHub par bhejo</b>, aur badlav <b>5 minute ke andar</b> app
+        kholne par lag jaata hai. Jo app pehle se khuli padi hai, us par
+        lagbhag <b>15 minute</b> ke andar. Check karna ho to 5 minute baad
+        app band karke dobara kholo.
       </p>
     </div>
     <div class="target">
@@ -525,6 +526,14 @@
             </div>
           </div>
         </div>
+        <div class="note bad" id="noticeUrlNote" hidden>
+          <span class="mark">link</span>
+          <span>
+            Ye link <b>https://</b> se shuru nahi hota, isliye app me button nahi
+            aayega aur file me ye link likha hi nahi jaayega. Poora link daalo,
+            jaise <b>https://site.com/offer</b>.
+          </span>
+        </div>
         <div class="note" id="noticeIdNote" hidden>
           <span class="mark">id</span>
           <span>
@@ -603,9 +612,11 @@
   <footer class="page">
     Panel aur config ek hi repo me hain, isliye panel apni hi settings edit karta hai.
     App is file ko <b>har launch par</b> padhta hai, aur khuli rehne par har 10 minute
-    me dobara. Request CDN ki purani copy nahi leti, aur kho jaaye to teen baar koshish
-    karti hai &mdash; pehle ek hi koshish thi, aur wo kho jaati to poori session purani
-    settings par nikal jaati thi.
+    me dobara. GitHub (raw.githubusercontent.com) file ki copy 5 minute tak rakhta hai
+    aur app ka <code>?t=</code> nazarandaz karta hai, isliye save ke baad app kholne par
+    5 minute tak, aur khuli app par lagbhag 15 minute tak, purani settings mil sakti hain.
+    Request kho jaaye to teen baar koshish karti hai &mdash; pehle ek hi koshish thi, aur
+    wo kho jaati to poori session purani settings par nikal jaati thi.
   </footer>
 </div>
 
@@ -627,9 +638,10 @@
 
   /* Has a build that READS this file actually reached phones yet?
      Until it has, the panel writes a file nobody is listening to, and saying
-     "pahunch jaayega" would be a straight lie. Flip this to true with the
-     release that carries RemoteConfigService. */
-  var SHIPPED = false;
+     "pahunch jaayega" would be a straight lie. RemoteConfigService shipped in
+     1.0.2, which is live on Play, so every install from 1.0.2 on reads this
+     file and a save here reaches real users. */
+  var SHIPPED = true;
 
   /* Google's own units. Always fill, earn nothing, safe to tap. */
   var TEST = {
@@ -638,9 +650,13 @@
     interstitial: "ca-app-pub-3940256099942544/1033173712"
   };
 
-  /* Must match AdsConfig.defaults in lib/core/services/remote_config.dart.
-     These are what the APK falls back to, so a panel showing anything else
-     would be lying about what phones without this file are doing. */
+  /* Must match the fallbacks in lib/core/services/remote_config.dart, so the
+     panel never shows something other than what the phones are doing.
+     ads.on is the one value with two answers in the app. A file that arrives
+     but leaves ads.on out is read as on (AdsConfig.fromJson), and merge()
+     below uses this object for that case, so it stays true here. No file at
+     all, or a file that is not valid JSON, means ads off (AdsConfig.defaults),
+     and load() switches it off itself on those two paths. */
   var DEFAULTS = {
     ads: {
       on: true,
@@ -669,7 +685,8 @@
 
   var sha = null;          // the file's blob sha, needed to overwrite it
   var loaded = false;      // did GitHub ever answer?
-  var noticeSeq = 1;
+  var noticeSeq = 1;       // number of the newest notice id seen or written
+  var draftId = null;      // id minted for unsaved notice text, reused until saved
   var savedNotice = null;  // the notice text as it is on GitHub right now
 
   var state = clone(DEFAULTS);
@@ -704,6 +721,7 @@
      reads work on a public repo; the token only widens the rate limit. */
   async function load() {
     connBusy();
+    draftId = null;
     try {
       var res = await fetch(API + "?ref=" + BRANCH + "&t=" + Date.now(), {
         headers: headers(), cache: "no-store"
@@ -715,6 +733,10 @@
         sha = null;
         loaded = true;
         state = clone(DEFAULTS);
+        // Phones with no file show no ads, so show that here too. It also
+        // means a first save that only adds a notice does not switch real
+        // ads on for everyone; the owner has to turn them on himself.
+        state.ads.on = false;
         savedNotice = noticeText();
         stamp();
         fill();
@@ -733,10 +755,14 @@
       var parsed = null;
       try { parsed = JSON.parse(text); } catch (e) { parsed = null; }
 
-      if (parsed === null) {
+      // The app ignores anything that is not a JSON object ([] / 5 / "x" /
+      // true / null) exactly like text that is not JSON, so they share a path.
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
         // A file that is there but unreadable. Say so loudly: the app is
-        // ignoring it too, so the phones are on defaults right now.
+        // ignoring it too, so the phones are on defaults right now. For an
+        // unreadable file those defaults have ads off, as with no file.
         state = clone(DEFAULTS);
+        state.ads.on = false;
         connOk("padh li");
         note(true, "Repo me config.json hai par wo valid JSON nahi hai — app use ignore kar raha hai aur apne defaults par chal raha hai. Yahan se ek baar save kar do, file theek ho jaayegi.");
       } else {
@@ -766,7 +792,11 @@
     btn.disabled = true;
     foot("Bheja ja raha hai…", "");
 
-    var body = JSON.stringify(config(), null, 2) + "\n";
+    // Remember exactly what goes out, because the owner can keep typing while
+    // the request is in flight.
+    var sent = config();
+    var sentText = noticeText();
+    var body = JSON.stringify(sent, null, 2) + "\n";
 
     try {
       var res = await put(body);
@@ -783,10 +813,17 @@
 
       var out = await res.json();
       sha = (out.content && out.content.sha) || sha;
-      savedNotice = noticeText();
+      // The page must now treat the id it just wrote as the published one.
+      // Otherwise the next save in this tab either puts the old id back (a
+      // notice people closed shows again) or mints the same new id for newer
+      // text (people who closed it never see the change).
+      state.notice.id = sent.notice.id;
+      seeId(sent.notice.id);
+      draftId = null;
+      savedNotice = sentText;
       stamp();
       foot(SHIPPED
-        ? "Bhej diya. App kholne par turant, khuli app par 10 minute ke andar."
+        ? "Bhej diya. App kholne par 5 minute ke andar, khuli app par lagbhag 15 minute ke andar (GitHub copy 5 minute rakhta hai). Check karna ho to 5 minute baad app dobara kholo."
         : "Bhej diya. Test phone par app kholte hi dikhega — baaki users tak tab, jab ye build unke paas jaayegi.", "good");
       note(false);
     } catch (err) {
@@ -894,10 +931,27 @@
       out.privacyPolicyUrl = isHttps(u) ? u : "";
     }
 
-    var m = /^n-(\d+)$/.exec(out.notice.id || "");
-    noticeSeq = m ? parseInt(m[1], 10) : 1;
+    seeId(out.notice.id);
 
     return out;
+  }
+
+  /* noticeSeq only ever grows, so an id this tab has seen or written is never
+     minted again. */
+  function seeId(id) {
+    var m = /^n-(\d+)$/.exec(id || "");
+    if (m) noticeSeq = Math.max(noticeSeq, parseInt(m[1], 10));
+  }
+
+  /* A new notice id. It is time based because the file only remembers the
+     current id: after a notice is switched off the file says "", and a plain
+     counter would start again at n-2, an id many phones already dismissed.
+     The app stores just one dismissed id and compares it as a string, so any
+     id that has never been used before is enough. Minted once per unsaved
+     edit so the preview does not change on every keystroke. */
+  function nextId() {
+    if (!draftId) draftId = "n-" + Math.max(noticeSeq + 1, Date.now());
+    return draftId;
   }
 
   /* One definition, used by both the reader and the writer. Two copies of a
@@ -908,6 +962,15 @@
     if (t.slice(0, 8).toLowerCase() !== "https://") return false;
     var host = t.slice(8).split("/")[0];
     return host.length > 0 && host.indexOf(" ") === -1;
+  }
+
+  /* The notice button link has a stricter rule than isHttps. The app checks
+     it with a case-sensitive startsWith('https://') (NoticeConfig.hasButton),
+     unlike the privacy link, whose scheme it normalises. So "HTTPS://x.com"
+     passes isHttps but gets no button in the app; it must count as a bad
+     link here too, or the panel writes it and stays quiet about it. */
+  function buttonUrlOk(u) {
+    return isHttps(u) && u.trim().indexOf("https://") === 0;
   }
 
   function clampInt(n, lo, hi) {
@@ -981,7 +1044,14 @@
   bindNum("toH",   function (n) { state.ads.toHour = n; }, 0, 23);
 
   bindSwitch("noticeOn", function (v) {
-    if (!v) state.notice = clone(DEFAULTS.notice);
+    if (!v) {
+      state.notice = clone(DEFAULTS.notice);
+      // Empty the boxes too. Left filled, they would show the old text after
+      // switching back on while the file would get an empty notice.
+      ["noticeTitle", "noticeBody", "noticeBtn", "noticeUrl"].forEach(function (id) {
+        $(id).value = "";
+      });
+    }
   });
 
   ["noticeTitle", "noticeBody", "noticeBtn", "noticeUrl"].forEach(function (id) {
@@ -1051,9 +1121,16 @@
 
   /* -------------------------------------------------------- config ---- */
 
+  /* The notice as the app will show it, not as it is typed: the app trims
+     every field and shows a button only with both a text and an https://
+     link. Anything else must not count as a change, or saving it would mint
+     a new id and re-show the same notice to everyone who closed it. */
   function noticeText() {
-    return [state.notice.title, state.notice.body,
-            state.notice.buttonText, state.notice.buttonUrl].join(" ");
+    var t = function (v) { return String(v || "").trim(); };
+    var button = t(state.notice.buttonText) !== "" && buttonUrlOk(state.notice.buttonUrl);
+    return [t(state.notice.title), t(state.notice.body),
+            button ? t(state.notice.buttonText) : "",
+            button ? t(state.notice.buttonUrl) : ""].join(" ");
   }
 
   function config() {
@@ -1063,7 +1140,7 @@
     // show this one. An unchanged message keeps its id, so a save that only
     // touched the ads does not re-show a notice everybody already closed.
     var id = state.notice.id;
-    if (showing && (!id || noticeText() !== savedNotice)) id = "n-" + (noticeSeq + 1);
+    if (showing && (!id || noticeText() !== savedNotice)) id = nextId();
     if (!showing) id = "";
 
     function unit(key) {
@@ -1097,7 +1174,9 @@
         title: state.notice.title,
         body: state.notice.body,
         buttonText: state.notice.buttonText,
-        buttonUrl: state.notice.buttonUrl
+        // Only a link the app will give a button (see buttonUrlOk). Writing
+        // anything else would only hide the mistake.
+        buttonUrl: buttonUrlOk(state.notice.buttonUrl) ? state.notice.buttonUrl : ""
       } : clone(DEFAULTS.notice),
       /* https only, the same test the app applies. Writing anything else
          would put a value in the file that the app throws away, and the
@@ -1185,6 +1264,8 @@
     chip($("cNotice"), showing ? "on" : "off", showing ? "dikhega" : "band");
     $("noticeFields").hidden = !$("noticeOn").checked;
     $("noticeIdNote").hidden = !$("noticeOn").checked;
+    $("noticeUrlNote").hidden = !($("noticeOn").checked &&
+      state.notice.buttonUrl !== "" && !buttonUrlOk(state.notice.buttonUrl));
     $("noticeIdVal").textContent = config().notice.id || "—";
 
     var text = JSON.stringify(config(), null, 2);
