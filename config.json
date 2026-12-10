@@ -27,11 +27,11 @@
     "driveBackup": true
   },
   "notice": {
-    "id": "n-1796393809966",
-    "title": "APP UPDATE",
-    "body": "Update your app to see more function including 1 and more expense sheet manage",
-    "buttonText": "Update",
-    "buttonUrl": "https://play.google.com/store/apps/details?id=com.trim.style"
+    "id": "",
+    "title": "",
+    "body": "",
+    "buttonText": "",
+    "buttonUrl": ""
   },
   "privacyPolicyUrl": "https://yasin-rizvi.github.io/expense-monitor-config/privacy.html"
 }
